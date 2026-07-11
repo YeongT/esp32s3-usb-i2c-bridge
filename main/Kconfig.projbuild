@@ -1,5 +1,49 @@
 menu "USB-I2C Bridge"
 
+    comment "USB identity"
+
+    config BRIDGE_USB_MANUFACTURER
+        string "USB manufacturer string"
+        default "esp32s3-usb-i2c-bridge"
+
+    config BRIDGE_USB_PRODUCT
+        string "USB product string (device name shown by the host)"
+        default "i2c-tiny-usb"
+        help
+            What `lsusb` and Windows Device Manager display. Cosmetic only:
+            driver binding is decided by VID/PID, so the Linux kernel still
+            claims this as an i2c-tiny-usb adapter whatever you call it.
+
+    config BRIDGE_USB_SERIAL
+        string "USB serial number string"
+        default "000001"
+        help
+            Give boards distinct serials if you plug several in at once —
+            udev can then pin each to a stable /dev/i2c-* symlink.
+
+    config BRIDGE_USB_WCID
+        bool "Advertise WinUSB via MS OS 2.0 descriptors (WCID)"
+        default y
+        help
+            Makes Windows load WinUSB for this device automatically, so
+            libusb/pyusb hosts (e.g. tools/bridge_smoketest.py) work without
+            running Zadig by hand. Adds a BOS descriptor and bumps bcdUSB to
+            0x0201. No effect on Linux: the kernel binds by VID/PID and never
+            requests these descriptors.
+
+    config BRIDGE_USB_WCID_VENDOR_CODE
+        int "WCID vendor request code"
+        depends on BRIDGE_USB_WCID
+        range 8 255
+        default 32
+        help
+            bRequest the host uses to fetch the MS OS 2.0 descriptor set. Must
+            stay above the protocol's CMD_* range (0..7) or it would shadow a
+            command — the range here enforces that, and a static assert in
+            usb_wcid.c backs it up.
+
+    comment "I2C bus"
+
     config BRIDGE_I2C_SDA_GPIO
         int "I2C SDA GPIO"
         range 0 48

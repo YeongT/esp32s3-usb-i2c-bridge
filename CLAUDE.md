@@ -27,14 +27,24 @@ CMakeLists.txt              project entry (needs $IDF_PATH)
 sdkconfig.defaults          committed defaults; generated sdkconfig gitignored
 main/
   main.c                    app_main: i2c init → usb init
-  i2c_tiny_usb_proto.h      wire protocol constants only
-  usb_descriptors.c/.h      enumeration identity (VID/PID, 0-EP vendor itf)
-  bridge_usb.c/.h           EP0 stage machine, CMD_* dispatch, mount hooks
-  bridge_i2c.c/.h           i2c engine: deferred segments, status latch,
+  Kconfig.projbuild         usb identity/wcid, pins/clock/timeout/set-delay
+  proto/
+    i2c_tiny_usb_proto.h    wire protocol constants only
+  usb/
+    usb_descriptors.c/.h    enumeration identity (VID/PID, 0-EP vendor itf)
+    usb_wcid.c/.h           MS OS 2.0 + BOS: Windows auto-binds WinUSB
+    bridge_usb.c/.h         EP0 stage machine, CMD_* dispatch, mount hooks
+  i2c/
+    bridge_i2c.c/.h         i2c engine: deferred segments, status latch,
                             dev-handle cache, bus recovery
-  Kconfig.projbuild         pins/clock/timeout/set-delay policy
+tools/
+  bridge_smoketest.py       host-side EP0 test (pyusb; no kernel driver needed)
 docs/                       spec (source of truth)
 ```
+
+Headers are included path-qualified from the component root (`#include
+"usb/usb_wcid.h"`), so a new subfolder needs no CMake include-dir change — only
+its `.c` files added to `main/CMakeLists.txt`.
 
 ## Conventions
 

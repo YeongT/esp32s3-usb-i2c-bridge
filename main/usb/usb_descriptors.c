@@ -12,12 +12,23 @@
 
 #include "usb_descriptors.h"
 
-#include "i2c_tiny_usb_proto.h"
+#include "sdkconfig.h"
+
+#include "proto/i2c_tiny_usb_proto.h"
+
+// 0x0201 makes the host fetch the BOS descriptor, which is where the MS OS 2.0
+// platform capability lives (usb_wcid.c). Without WCID we stay at plain 2.00.
+// The kernel driver binds by VID/PID and ignores this either way.
+#if CONFIG_BRIDGE_USB_WCID
+#define BRIDGE_BCD_USB 0x0201
+#else
+#define BRIDGE_BCD_USB 0x0200
+#endif
 
 static const tusb_desc_device_t s_device_desc = {
     .bLength            = sizeof(tusb_desc_device_t),
     .bDescriptorType    = TUSB_DESC_DEVICE,
-    .bcdUSB             = 0x0200,
+    .bcdUSB             = BRIDGE_BCD_USB,
     .bDeviceClass       = 0x00, // class at interface level
     .bDeviceSubClass    = 0x00,
     .bDeviceProtocol    = 0x00,
@@ -45,11 +56,14 @@ static const uint8_t s_fs_config_desc[] = {
 };
 
 // Index 0 must be the 2-byte LANGID; esp_tinyusb converts the rest to UTF-16.
+// The three names are Kconfig-settable: they are what `lsusb`/Device Manager
+// show. Only VID/PID decide which driver binds, so renaming is cosmetic and
+// safe — the kernel still claims the device as i2c-tiny-usb.
 static const char *s_string_desc[] = {
-    (const char[]){0x09, 0x04}, // 0: LANGID en-US
-    "esp32s3-usb-i2c-bridge",   // 1: iManufacturer
-    "i2c-tiny-usb",             // 2: iProduct
-    "000001",                   // 3: iSerialNumber
+    (const char[]){0x09, 0x04},          // 0: LANGID en-US
+    CONFIG_BRIDGE_USB_MANUFACTURER,      // 1: iManufacturer
+    CONFIG_BRIDGE_USB_PRODUCT,           // 2: iProduct
+    CONFIG_BRIDGE_USB_SERIAL,            // 3: iSerialNumber
 };
 
 void usb_descriptors_apply(tinyusb_config_t *cfg)

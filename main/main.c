@@ -7,8 +7,8 @@
 #include "esp_log.h"
 #include "sdkconfig.h"
 
-#include "bridge_i2c.h"
-#include "bridge_usb.h"
+#include "i2c/bridge_i2c.h"
+#include "usb/bridge_usb.h"
 
 static const char *TAG = "bridge";
 

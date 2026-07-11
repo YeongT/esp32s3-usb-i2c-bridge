@@ -158,6 +158,26 @@ ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 w
   NAK 에러코드: v5.x `ESP_ERR_INVALID_STATE`, v6+ `ESP_ERR_INVALID_RESPONSE` —
   둘 다 처리. zero-length 전송은 `i2c_master_probe`만 가능.
 
+## WCID (MS OS 2.0) — Windows 전용 편의 기능
+
+`CONFIG_BRIDGE_USB_WCID`(기본 on)를 켜면 Windows가 이 장치에 **WinUSB를 자동
+바인딩**한다. Zadig로 손수 드라이버를 물릴 필요가 없어져 libusb/pyusb 호스트
+(`tools/bridge_smoketest.py`)가 꽂자마자 동작한다. **리눅스에는 아무 영향이 없다** —
+커널은 VID/PID로 붙고 이 디스크립터를 요청하지도 않는다.
+
+구성 요소 (`main/usb/usb_wcid.c`):
+
+- **BOS 디스크립터** — MS OS 2.0 platform capability. 호스트는 `bcdUSB >= 0x0201`
+  일 때만 BOS를 요청하므로, WCID가 켜지면 `bcdUSB`가 `0x0200` → `0x0201`로 올라간다.
+- **MS OS 2.0 디스크립터 세트** — set header → configuration subset → function
+  subset → { compatible ID `WINUSB`, registry property `DeviceInterfaceGUIDs` }.
+- **vendor 요청** `bRequest = CONFIG_BRIDGE_USB_WCID_VENDOR_CODE`(기본 32),
+  `wIndex = 7`로 세트를 반환.
+
+⚠️ **vendor code는 반드시 `CMD_*` 범위(0..7) 밖이어야 한다.** 안 그러면 프로토콜
+명령을 가려버린다. Kconfig가 `range 8 255`로 강제하고, `usb_wcid.c`의
+`_Static_assert`가 빌드 타임에 한 번 더 막는다.
+
 ## 검증 기준 (프로토콜 상수 출처)
 
 두 곳이 상수·동작의 authority다. 코드와 이 문서를 여기에 동기화한다.

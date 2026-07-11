@@ -18,7 +18,7 @@
 #include "esp_log.h"
 #include "sdkconfig.h"
 
-#include "i2c_tiny_usb_proto.h"
+#include "proto/i2c_tiny_usb_proto.h"
 
 static const char *TAG = "bridge_i2c";
 

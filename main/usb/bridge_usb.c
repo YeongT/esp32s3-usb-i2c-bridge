@@ -22,9 +22,10 @@
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 
-#include "bridge_i2c.h"
-#include "i2c_tiny_usb_proto.h"
-#include "usb_descriptors.h"
+#include "i2c/bridge_i2c.h"
+#include "proto/i2c_tiny_usb_proto.h"
+#include "usb/usb_descriptors.h"
+#include "usb/usb_wcid.h"
 
 static const char *TAG = "bridge_usb";
 
@@ -184,6 +185,11 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
     const bool is_i2c_io = (breq & ~CMD_I2C_IO_MASK) == CMD_I2C_IO;
 
     if (stage == CONTROL_STAGE_SETUP) {
+        // Windows asks for the MS OS 2.0 descriptor set with a vendor code kept
+        // outside the CMD_* range, so this can never shadow the protocol.
+        if (usb_wcid_claims(request)) {
+            return usb_wcid_reply(rhport, request);
+        }
         if (is_i2c_io) {
             return handle_i2c_io_setup(rhport, request);
         }

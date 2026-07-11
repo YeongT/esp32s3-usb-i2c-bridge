@@ -1,0 +1,13 @@
+# Default project config. Committed; the generated `sdkconfig` is not.
+# Regenerate sdkconfig from these with `idf.py reconfigure`.
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# ESP32-S3 has an on-chip USB-OTG PHY; no external USB-serial bridge needed.
+# TinyUSB (vendor-specific class) config is added when the USB driver lands.
+
+# FreeRTOS tick at 1kHz keeps I2C transaction timing responsive.
+CONFIG_FREERTOS_HZ=1000
+
+# Log over the default UART console (USB is reserved for the I2C bridge).
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

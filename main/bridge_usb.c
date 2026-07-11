@@ -32,10 +32,37 @@ static const char *TAG = "bridge_usb";
 // held across the async data stage, so it must be static.
 static uint8_t s_xfer_buf[I2C_TINY_USB_MAX_MSG_LEN + 1];
 
+// Host attach/detach/suspend: drop any half-staged segment so the next
+// session starts clean (SPEC §4 핫플러그). esp_tinyusb owns the raw
+// tud_mount/umount/suspend callbacks and forwards them as events.
+static void on_usb_event(tinyusb_event_t *event, void *arg)
+{
+    (void)arg;
+    switch (event->id) {
+    case TINYUSB_EVENT_ATTACHED:
+        ESP_LOGI(TAG, "usb attached");
+        bridge_i2c_abort();
+        break;
+    case TINYUSB_EVENT_DETACHED:
+        ESP_LOGI(TAG, "usb detached");
+        bridge_i2c_abort();
+        break;
+#ifdef CONFIG_TINYUSB_SUSPEND_CALLBACK
+    case TINYUSB_EVENT_SUSPENDED:
+        bridge_i2c_abort();
+        break;
+#endif
+    default:
+        break;
+    }
+}
+
 esp_err_t bridge_usb_init(void)
 {
     tinyusb_config_t cfg = TINYUSB_DEFAULT_CONFIG();
     usb_descriptors_apply(&cfg);
+    cfg.event_cb = on_usb_event;
+    cfg.event_arg = NULL;
     return tinyusb_driver_install(&cfg);
 }
 
@@ -182,22 +209,3 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
     return true; // ACK stage / nothing to do
 }
 
-// Host went away mid-transaction: drop any half-staged segment so the next
-// session starts clean (SPEC §4 핫플러그).
-void tud_umount_cb(void)
-{
-    ESP_LOGI(TAG, "usb unmounted");
-    bridge_i2c_abort();
-}
-
-void tud_suspend_cb(bool remote_wakeup_en)
-{
-    (void)remote_wakeup_en;
-    bridge_i2c_abort();
-}
-
-void tud_mount_cb(void)
-{
-    ESP_LOGI(TAG, "usb mounted");
-    bridge_i2c_abort();
-}

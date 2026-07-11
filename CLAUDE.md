@@ -9,7 +9,9 @@ protocol.
 - **Pure USB↔I2C bridge.** Relays raw I2C transactions (address, R/W, bytes).
 - **Sensor-agnostic.** No register maps, power modes, or value conversion here —
   that logic lives in host-side driver code. Do not add it to this firmware.
-- **ESP-IDF v5.x**, C. Target: `esp32s3` (native USB-OTG, no external USB-serial).
+- **ESP-IDF v5.2+**, C. Target: `esp32s3` (native USB-OTG, no external USB-serial).
+- Deps: esp_tinyusb ^2.2.1 (TinyUSB ≥0.19 required — 0-endpoint vendor itf),
+  `driver/i2c_master.h` (new driver; must not mix with legacy `driver/i2c.h`).
 
 ## Source of truth
 
@@ -21,10 +23,17 @@ Read those before writing driver code. Keep them in sync with the code.
 ## Layout
 
 ```
-CMakeLists.txt        project entry (needs $IDF_PATH)
-sdkconfig.defaults    committed defaults; generated sdkconfig is gitignored
-main/main.c           app_main — bootstrap placeholder, no driver yet
-docs/                 spec (source of truth)
+CMakeLists.txt              project entry (needs $IDF_PATH)
+sdkconfig.defaults          committed defaults; generated sdkconfig gitignored
+main/
+  main.c                    app_main: i2c init → usb init
+  i2c_tiny_usb_proto.h      wire protocol constants only
+  usb_descriptors.c/.h      enumeration identity (VID/PID, 0-EP vendor itf)
+  bridge_usb.c/.h           EP0 stage machine, CMD_* dispatch, mount hooks
+  bridge_i2c.c/.h           i2c engine: deferred segments, status latch,
+                            dev-handle cache, bus recovery
+  Kconfig.projbuild         pins/clock/timeout/set-delay policy
+docs/                       spec (source of truth)
 ```
 
 ## Conventions

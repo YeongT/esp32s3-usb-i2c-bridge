@@ -98,6 +98,10 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 - **센서 로직 없음** — 레지스터/전원모드/변환은 호스트 소유(§1).
 - **컴포지트 USB 장치 아님** — 카메라·시리얼 등 다른 인터페이스를 같은 장치에
   얹지 않는다.
+- **임의 다중 세그먼트 미지원** — raw `I2C_RDWR`로만 만들 수 있는 write+write,
+  다중 no-STOP 세그먼트, STOP 없는 read 등은 정직한 NAK로 거부(무성 위장 금지,
+  [`USB_PROTOCOL.md`](USB_PROTOCOL.md) §트랜잭션 실행 모델). SMBus 에뮬 경로
+  전체(i2cdetect/i2cget/i2cset/블록 IO)는 지원.
 
 ## 8. 수용 기준 (Acceptance Criteria)
 

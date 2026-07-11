@@ -29,11 +29,16 @@
 
 | 명령 | 값 | 동작 |
 | ------ | ------ | ------ |
-| `CMD_ECHO` | 0 | `wValue` 그대로 반향 — 링크 확인 |
-| `CMD_GET_FUNC` | 1 | 지원 기능 비트마스크(32bit) 반환 |
-| `CMD_SET_DELAY` | 2 | 비트뱅 딜레이 설정 — HW I2C면 무시/근사 |
-| `CMD_GET_STATUS` | 3 | 직전 트랜잭션 상태 반환 |
+| `CMD_ECHO` | 0 | `wValue` 2바이트 LE 반향. 커널은 안 보냄(테스트용) |
+| `CMD_GET_FUNC` | 1 | 지원 기능 비트마스크(`__le32`) 반환 |
+| `CMD_SET_DELAY` | 2 | 커널 probe 시 1회 전송(wLength=0). **반드시 ACK — stall 시 probe가 -EIO로 실패**. wValue=비트 딜레이(us), 주파수 ≈ 1e6/wValue Hz로 근사 또는 무시 |
+| `CMD_GET_STATUS` | 3 | 직전 트랜잭션 상태 1바이트 반환. **커널이 매 메시지 후 읽음** |
 | `CMD_I2C_IO` | 4 | 실제 I2C 전송. `\|BEGIN(1)`·`\|END(2)` 플래그로 START/STOP 제어 |
+
+커널 `usb_xfer()`의 플래그 조합: 단일 메시지 전송 → bRequest **7**(4\|1\|2), 다중
+메시지의 첫 번째 → **5**, 마지막 → **6**, 중간 → **4**(bare). `I2C_RDWR` ioctl은
+최대 42개 메시지를 허용하므로 중간 메시지(4)와 **write+write 시퀀스도 실제로
+발생**한다(EEPROM 툴 등).
 
 ## `CMD_I2C_IO` 필드 매핑
 
@@ -58,20 +63,26 @@
 ### 메시지 길이 제약
 
 - **메시지당 최대 길이 = 255바이트.** Harbaum 레퍼런스 펌웨어의 `len`이 `uchar`라
-  구조적 상한이 255. 이 펌웨어도 동일하게 255로 고정한다.
-- 커널 드라이버는 명시적 per-message 상한이 없음 — 실제 한계는 **EP0 제어전송
-  버퍼 크기**(TinyUSB `CFG_TUD_ENDPOINT0_SIZE` 및 vendor 제어 버퍼). 255바이트
-  메시지를 한 번에 담도록 버퍼를 확보할 것.
+  구조적 상한이 255. 이 펌웨어도 동일 — 초과 요청은 SETUP에서 stall.
+- 커널 드라이버 자체는 명시적 per-message 상한이 없음. 전송은 usbd_control이
+  EP0에서 64B씩 청크로 나름 — 애플리케이션은 wLength 크기의 **static 스테이징
+  버퍼**만 확보하면 됨.
 - ⚠️ **AVR gotcha 참고**: 원조 V-USB 펌웨어는 기본 8바이트 제한이라
-  `USB_CFG_LONG_TRANSFERS`를 켜야 했음. TinyUSB 이식에선 버퍼 크기만 맞추면 됨.
+  `USB_CFG_LONG_TRANSFERS`를 켜야 했음. TinyUSB 이식엔 해당 없음.
 - **zero-length read 금지**: 현행 커널 드라이버가 `I2C_AQ_NO_ZERO_LEN_READ`
-  쿼크를 선언 → `wLength`=0 읽기 요청은 오지 않음. 방어적으로 거부/무시.
+  쿼크를 선언 → `wLength`=0 읽기는 커널에서 안 옴(quick-read 불가). raw libusb
+  호스트 대비 방어적으로 probe로 처리.
+- **zero-length write는 필수 지원**: `i2cdetect` 기본 스캔(SMBus quick write)이
+  이것. 대부분 주소 범위에서 사용.
 
 ## `CMD_GET_FUNC` 반환
 
-- 레퍼런스 펌웨어와 동일하게 **`I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL`** 반환.
-  - `I2C_FUNC_I2C` = `0x00000001`.
-  - `I2C_FUNC_SMBUS_EMUL` = SMBus 에뮬 계열 비트 묶음 → smbus2 접근 호환성 확대.
+- **`0x0EFF0009`** = `I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL` (현행 linux
+  `include/uapi/linux/i2c.h` 기준 산출). 레퍼런스 펌웨어는 2007년 헤더 기준
+  `0x8EFF0001`을 보고하나 커널·툴은 개별 비트만 검사하므로 둘 다 호환.
+- **광고 금지 비트**: `I2C_FUNC_SMBUS_READ_BLOCK_DATA`(`I2C_M_RECV_LEN` 필요),
+  `10BIT_ADDR`, `PROTOCOL_MANGLING`, `NOSTART` — 미구현 기능을 광고하면 커널이
+  해당 경로를 시도하다 깨진다.
 - **`__le32`(little-endian 32bit)** 로 데이터 스테이지에 실어 반환.
 
 ## 상태 코드 (`CMD_GET_STATUS`)
@@ -82,18 +93,70 @@
 | `STATUS_ADDRESS_ACK` | 1 |
 | `STATUS_ADDRESS_NAK` | 2 |
 
-- 슬레이브 NAK·버스 타임아웃·arbitration-lost는 NAK/에러로 보고해 커널이
-  `-ENXIO`/`-EIO`를 올리게 한다.
+- 슬레이브 NAK·버스 타임아웃·arbitration-lost는 NAK로 보고해 커널이
+  `-ENXIO`를 올리게 한다.
 - **조용히 성공으로 위장 금지** — 호스트가 잘못된 0 데이터를 정상으로 오인하면 안 됨.
+
+### 읽기 NAK의 정확한 처리 (클론들이 흔히 틀리는 지점)
+
+주소 NAK가 난 **읽기**라도 EP0 IN 데이터 스테이지를 **wLength 만큼 0x00으로 채워
+정상 완료**시키고, NAK는 오직 `CMD_GET_STATUS`로 보고한다. 커널 errno 매핑:
+
+| 펌웨어 동작 | 커널 결과 |
+| ------ | ------ |
+| wLength 채움 + status NAK (**정답**, harbaum 동일) | `-ENXIO` (device not present) |
+| short/ZLP 응답 (i2c-star 버그) | `-EIO` + dmesg 스팸 |
+| EP0 stall (dquadros 버그) | `-EIO` + dmesg 스팸 |
+
+`i2cdetect`가 0x30-0x37/0x50-0x5F 범위를 read로 스캔하므로 이 구분이 실사용에서
+바로 드러난다.
+
+### 트랜잭션 실행 모델 (본 펌웨어)
+
+ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 write"를 바로
+쏠 수 없다. 대응: **지연 실행** — `END` 없는 write 세그먼트는 버퍼에 누적하고,
+닫는 세그먼트 도착 시 한 번에 실행한다.
+
+| 시퀀스 | 실행 |
+| ------ | ------ |
+| write(BEGIN\|END), len=0 | `i2c_master_probe` (SMBus quick, i2cdetect 기본 스캔) |
+| write(BEGIN\|END), len>0 | `i2c_master_transmit` |
+| read(BEGIN\|END) | `i2c_master_receive` |
+| write(no END, len>0) → read(END) | `i2c_master_transmit_receive` — repeated START 보장 |
+| write(no END) → write(END) | **미지원 → status NAK.** 레퍼런스는 메시지마다 Sr+주소 재발행 — 연결 실행하면 레지스터 포인터 장치에서 무성 손상. 위장 대신 정직한 NAK |
+| zero-length write(no END) | 미지원 → NAK (`transmit_receive`가 write_size=0 불가) |
+| 다중 no-STOP write 세그먼트 | 미지원 → NAK (동일 Sr 재현 불가) |
+| 주소 변경 without STOP / read without STOP | 미지원 → status NAK |
+
+- pend는 **최대 1개 세그먼트**(write-then-read의 write 절반)만 보관.
+- **read가 BEGIN을 달고 오면 새 커널 트랜잭션** — 이전 트랜잭션이 중단되어 남은
+  pending은 stale이므로 폐기(병합 시 무성 오염).
+- 지연된 write의 GET_STATUS는 낙관적 ACK — 실제 NAK는 트랜잭션을 닫는 세그먼트의
+  status에서 드러나고, 커널은 매 메시지 status를 검사하므로 전체 전송의 errno는
+  동일하다.
+- SMBus 에뮬 경로(i2cget/i2cset/i2cdetect/블록 IO)는 전부 지원 표 위쪽 4행에
+  해당 — 미지원 시퀀스는 raw `I2C_RDWR` ioctl로만 만들 수 있는 형태다. 필요해지면
+  IDF v5.4+ `i2c_master_execute_defined_operations`로 임의 시퀀스 지원 가능(향후).
 
 ## 구현 참고 (ESP32-S3)
 
-- **드롭인 ESP32-S3 i2c-tiny-usb 포트는 없음**(조사 시점). 프로토콜을 esp_tinyusb
-  **vendor-specific 클래스** 위에 직접 이식한다.
-- EP0 제어전송은 TinyUSB `tud_vendor_control_xfer_cb()`(3-stage: SETUP/DATA/ACK)로
-  서비스한다. `bRequest`로 `CMD_*` 분기, DATA 스테이지에서 I2C 페이로드 처리.
-- `CFG_TUD_ENDPOINT0_SIZE`와 vendor 제어 버퍼를 255바이트 메시지에 맞춰 설정.
-- ESP-IDF I2C 마스터 드라이버(`driver/i2c_master.h`, IDF v5.x)로 실제 버스 구동.
+- **드롭인 ESP32-S3 i2c-tiny-usb 포트는 없음**(조사 시점 — 본 펌웨어가 최초).
+  가장 가까운 아키텍처 선례: Nicolai-Electronics/rp2040-i2c-interface (RP2040+TinyUSB).
+- **vendor 라우팅 안전 근거**: TinyUSB v0.19 `usbd.c process_control_request()`는
+  vendor-TYPE 요청을 recipient 스위치 **이전에** `tud_vendor_control_xfer_cb`로
+  보낸다. 커널이 `USB_RECIP_INTERFACE` + wIndex=슬레이브주소로 보내도 인터페이스
+  번호 라우팅에 걸리지 않는다.
+- **0-엔드포인트 vendor 인터페이스**: v0.19 `vendord_open()`은 EP 없는 vendor
+  인터페이스를 정상 claim(원조 AVR 디스크립터와 동일 레이아웃). 단
+  `CONFIG_TINYUSB_VENDOR_COUNT=1` 필수 — 미클레임 인터페이스는 SET_CONFIGURATION
+  실패. bulk FIFO는 `RX/TX_BUFSIZE=0`으로 비활성.
+- **IAD 금지 조건**: 커널 probe는 vendor 인터페이스가 `bFunctionClass != 0xFF`인
+  IAD에 속하면 `-ENODEV`. 컴포지트 구성 금지(스펙 §7)와 일치.
+- EP0 멀티패킷: 255바이트 페이로드는 usbd_control이 64B씩 나눠 나른다. SETUP에서
+  넘긴 버퍼 포인터가 비동기로 쓰이므로 **static 버퍼 필수**.
+- ESP-IDF I2C 마스터(`driver/i2c_master.h`, **v5.2 이상**)로 버스 구동.
+  NAK 에러코드: v5.x `ESP_ERR_INVALID_STATE`, v6+ `ESP_ERR_INVALID_RESPONSE` —
+  둘 다 처리. zero-length 전송은 `i2c_master_probe`만 가능.
 
 ## 검증 기준 (프로토콜 상수 출처)
 

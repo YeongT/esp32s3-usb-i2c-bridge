@@ -1,0 +1,54 @@
+menu "USB-I2C Bridge"
+
+    config BRIDGE_I2C_SDA_GPIO
+        int "I2C SDA GPIO"
+        range 0 48
+        default 1
+        help
+            GPIO for I2C SDA. Default avoids camera data pins (8..18),
+            strap pins, USB D-/D+ (19/20) and the WS2812 LED (48) found on
+            common ESP32-S3-CAM boards.
+
+    config BRIDGE_I2C_SCL_GPIO
+        int "I2C SCL GPIO"
+        range 0 48
+        default 2
+        help
+            GPIO for I2C SCL. See BRIDGE_I2C_SDA_GPIO for pin choice notes.
+
+    config BRIDGE_I2C_CLK_HZ
+        int "I2C clock (Hz)"
+        range 10000 400000
+        default 100000
+        help
+            SCL clock. Bring-up default 100kHz; up to 400kHz supported
+            (docs/SPEC_BRIDGE.md R5).
+
+    config BRIDGE_I2C_INTERNAL_PULLUP
+        bool "Enable internal pull-ups on SDA/SCL"
+        default y
+        help
+            ESP32-S3 internal pull-ups (~45k) help on short wires when the
+            slave board has none. Board-level pull-ups still recommended.
+
+    config BRIDGE_I2C_TIMEOUT_MS
+        int "Per-transaction I2C timeout (ms)"
+        range 10 1000
+        default 100
+        help
+            Must stay well below the kernel i2c-tiny-usb 2000ms control
+            transfer timeout so errors surface as NAK status, not USB
+            timeouts.
+
+    config BRIDGE_HONOR_SET_DELAY
+        bool "Honor host CMD_SET_DELAY (clock control from host)"
+        default y
+        help
+            The kernel sends SET_DELAY once at probe (module param `delay`,
+            default 10us -> 100kHz). When enabled, SCL becomes 1e6/delay Hz
+            (clamped 10k..400k) and overrides BRIDGE_I2C_CLK_HZ after
+            enumeration. Disable to pin the clock to BRIDGE_I2C_CLK_HZ.
+            Either way the command itself is always ACKed (kernel probe
+            fails otherwise).
+
+endmenu

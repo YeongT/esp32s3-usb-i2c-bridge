@@ -4,9 +4,15 @@
 CONFIG_IDF_TARGET="esp32s3"
 
 # ESP32-S3 has an on-chip USB-OTG PHY; no external USB-serial bridge needed.
-# TinyUSB (esp_tinyusb, vendor-specific class) config is added when the USB
-# driver lands. EP0 / vendor control buffer must fit a 255-byte i2c-tiny-usb
-# message (see docs/USB_PROTOCOL.md).
+# Vendor class must be enabled so vendord claims our 0-endpoint interface —
+# an unclaimed interface fails SET_CONFIGURATION (TinyUSB process_set_config).
+CONFIG_TINYUSB_VENDOR_COUNT=1
+# EP0-only device: the vendor bulk FIFOs are dead weight, disable them.
+# (0 is explicitly allowed by esp_tinyusb Kconfig.)
+CONFIG_TINYUSB_VENDOR_RX_BUFSIZE=0
+CONFIG_TINYUSB_VENDOR_TX_BUFSIZE=0
+# 255-byte protocol messages ride EP0 in 64B chunks (usbd_control); no
+# endpoint-size tuning needed (CFG_TUD_ENDPOINT0_SIZE fixed at 64).
 
 # FreeRTOS tick at 1kHz keeps I2C transaction timing responsive.
 CONFIG_FREERTOS_HZ=1000

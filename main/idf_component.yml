@@ -1,0 +1,8 @@
+dependencies:
+  idf: ">=5.2"
+  # esp_tinyusb 2.x resolves espressif/tinyusb >=0.17 (currently 0.19.x).
+  # Do NOT downgrade to 1.x: its TinyUSB core's vendord_open() requires bulk
+  # endpoint pairs, while this firmware uses a 0-endpoint vendor interface
+  # (verified against v0.19.0.3 vendor_device.c — see docs/USB_PROTOCOL.md).
+  espressif/esp_tinyusb:
+    version: "^2.2.1"

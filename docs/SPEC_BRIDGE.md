@@ -39,6 +39,8 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 ### 3.1 USB 측
 - ESP32-**S3** 네이티브 USB-OTG, **full-speed**. 외부 USB-시리얼 칩 불필요.
 - TinyUSB **vendor-specific 클래스**로 열거 ([`USB_PROTOCOL.md`](USB_PROTOCOL.md)).
+- S3는 **USB-OTG**와 **USB-Serial-JTAG** 페리페럴이 별개다. 브리지는 USB-OTG를
+  점유하고, 콘솔 로그는 USB-Serial-JTAG 또는 UART로 분리 유지(충돌 없음).
 
 ### 3.2 I2C 측 (마스터)
 - ESP32 하드웨어 I2C 마스터. GPIO는 보드에 맞게 파라미터화(`sdkconfig`/헤더 상수).
@@ -72,6 +74,8 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
   `i2c-tiny-usb` 바인딩).
 - R2. 단일 바이트/버스트 읽기·쓰기, write-then-read 조합 트랜잭션을 지원한다.
 - R3. 버스트 읽기(N>1)를 한 트랜잭션으로 처리(슬레이브 레지스터 자동 증가 활용).
+  **메시지당 최대 255바이트**(레퍼런스 펌웨어 상한, [`USB_PROTOCOL.md`](USB_PROTOCOL.md)
+  §메시지 길이 제약). zero-length read는 오지 않음(커널 쿼크) — 방어적 거부.
 - R4. 슬레이브 NAK·버스 타임아웃·arbitration-lost를 에러로 보고해 커널이
   `-ENXIO`/`-EIO`를 올리게 한다. **조용히 성공으로 위장 금지.**
 - R5. I2C 클럭은 설정 가능(기본 100kHz, 최대 400kHz).
@@ -80,7 +84,9 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 ## 6. 성능 요구
 
 - 소량 주기 폴링(수~수십 바이트/샘플, 100Hz급)을 **무손실 지속**.
-- 왕복 지연이 폴링 주기를 침범하지 않을 것 — FS USB 제어전송으로 충분하나 실측 확인.
+- 왕복 지연이 폴링 주기를 침범하지 않을 것. 단, **제어전송은 SETUP/DATA/ACK 3스테이지**라
+  대량전송보다 트랜잭션당 오버헤드가 크고, i2c-tiny-usb 계열은 본래 저throughput으로
+  알려짐. 100Hz·소량 페이로드엔 여유지만 **왕복 지연 실측 필수**(고ODR·대량 버스트 시 병목).
 - 장시간(≥30분) 연속 구동에서 버스 에러/누락 0 목표(§8).
 
 ## 7. 비범위 (Non-goals, 명시적 제외)
@@ -107,11 +113,13 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 
 ## 9. 의존 (Dependencies)
 
-- ESP-IDF v5.x, TinyUSB 컴포넌트.
+- ESP-IDF v5.x, `esp_tinyusb` 컴포넌트(vendor 클래스), `driver/i2c_master.h`.
 - 대상 커널의 `i2c-tiny-usb` 드라이버 — 열거 VID/PID·프로토콜 검증 기준
-  ([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §열거).
+  ([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §열거, §검증 기준).
+- 드롭인 ESP32-S3 포트 없음 → 프로토콜 직접 이식([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §구현 참고).
 
 ## 10. 미해결 질문 (Open Questions)
 
-- 대상 배포 커널의 `i2c-tiny-usb` VID/PID 확정값(소스에서 검증 필요).
-- 400kHz에서 장시간 안정성 실측 여부.
+- 대상 배포 커널의 `i2c-tiny-usb` VID/PID 확정 — `id_table`에 `0x0403:0xc631`,
+  `0x1c40:0x0534` 등록 확인됨. 그중 채택할 쌍을 대상 커널에서 최종 검증.
+- 400kHz·대량 버스트에서 제어전송 왕복 지연 실측(§6) 및 장시간 안정성.

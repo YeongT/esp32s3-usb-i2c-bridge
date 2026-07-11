@@ -17,6 +17,22 @@ CONFIG_TINYUSB_VENDOR_TX_BUFSIZE=0
 # FreeRTOS tick at 1kHz keeps I2C transaction timing responsive.
 CONFIG_FREERTOS_HZ=1000
 
-# S3 has TWO separate USB peripherals: USB-OTG (used by the bridge) and
-# USB-Serial-JTAG. Console/log stays on USB-Serial-JTAG or UART — no conflict.
+# The bridge mounts no filesystem, but esp_tinyusb hard-REQUIREs fatfs (for its
+# MSC class), so fatfs is always compiled. Keep long-file-name support on: an IDF
+# tree whose ffconf.h enables exFAT will not compile fatfs under the default
+# FATFS_LFN_NONE ("#error LFN must be enabled when enable exFAT"). Costs nothing
+# here — nothing links fatfs, and LFN_HEAP allocates only on an actual mount.
+CONFIG_FATFS_LFN_HEAP=y
+
+# I2C pins. Pinned explicitly rather than inherited from the Kconfig defaults so
+# a later default change cannot silently move the bus. These match the bring-up
+# board (an ESP32-S3-N16R8 carrying an MPU6050 @ 0x68 on GPIO 1/2), which is
+# otherwise unrelated to this project — see docs/SPEC_BRIDGE.md §3.2.
+CONFIG_BRIDGE_I2C_SDA_GPIO=1
+CONFIG_BRIDGE_I2C_SCL_GPIO=2
+
+# Console/log MUST stay on UART0 (the IDF default). S3 has two USB peripherals,
+# but only ONE internal USB PHY (the GPIO19/20 pads) — TinyUSB takes it for
+# USB-OTG, which disconnects USB-Serial-JTAG. A USB-Serial-JTAG console would go
+# silent the moment the bridge enumerates. Reflash via BOOT+RESET download mode.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y

@@ -39,11 +39,20 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 ### 3.1 USB 측
 - ESP32-**S3** 네이티브 USB-OTG, **full-speed**. 외부 USB-시리얼 칩 불필요.
 - TinyUSB **vendor-specific 클래스**로 열거 ([`USB_PROTOCOL.md`](USB_PROTOCOL.md)).
-- S3는 **USB-OTG**와 **USB-Serial-JTAG** 페리페럴이 별개다. 브리지는 USB-OTG를
-  점유하고, 콘솔 로그는 USB-Serial-JTAG 또는 UART로 분리 유지(충돌 없음).
+- S3는 **USB-OTG**와 **USB-Serial-JTAG** 페리페럴이 별개지만, **내부 USB PHY는
+  하나뿐**이고 둘이 같은 패드(GPIO19/20)를 공유한다. TinyUSB가 USB-OTG로 PHY를
+  가져가는 순간 USB-Serial-JTAG는 끊긴다 → **콘솔은 UART0로 유지해야 한다**
+  (USB-Serial-JTAG 콘솔은 열거되는 즉시 벙어리가 됨).
+- 따라서 브리지 동작 중에는 그 USB 포트로 재플래시가 불가능하다. **BOOT 누른 채
+  RESET**으로 ROM 다운로드 모드에 들어가면 USB-Serial-JTAG가 되살아나 정상 플래시된다.
 
 ### 3.2 I2C 측 (마스터)
-- ESP32 하드웨어 I2C 마스터. GPIO는 보드에 맞게 파라미터화(`sdkconfig`/헤더 상수).
+- ESP32 하드웨어 I2C 마스터. GPIO는 보드에 맞게 파라미터화(`Kconfig.projbuild` →
+  `sdkconfig.defaults`). 포트 번호는 지정하지 않는다(`.i2c_port = -1`, auto-select):
+  GPIO 매트릭스가 임의 핀으로 라우팅하므로 I2C0/I2C1 선택은 슬레이브와 무관하다.
+- 기본 핀은 **SDA=GPIO1, SCL=GPIO2** — 브링업 보드(ESP32-S3-N16R8, MPU6050 @ 0x68이
+  GPIO1/2에 상주)에 맞춘 값이며 `sdkconfig.defaults`에 명시 고정돼 있다. 다른 보드를
+  쓰면 이 두 값만 바꾸면 된다.
 - 클럭: 시작 **100kHz**, 최대 400kHz(설정 가능).
 - 7비트 주소. 외부 풀업은 슬레이브 보드 또는 배선에서 제공(펌웨어 무관).
 

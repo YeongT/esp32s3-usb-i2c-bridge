@@ -33,6 +33,7 @@ main/
   usb/
     usb_descriptors.c/.h    enumeration identity (VID/PID, 0-EP vendor itf)
     usb_wcid.c/.h           MS OS 2.0 + BOS: Windows auto-binds WinUSB
+    usb_reboot.c/.h         vendor cmd: reboot into ROM download mode
     bridge_usb.c/.h         EP0 stage machine, CMD_* dispatch, mount hooks
   i2c/
     bridge_i2c.c/.h         i2c engine: deferred segments, status latch,

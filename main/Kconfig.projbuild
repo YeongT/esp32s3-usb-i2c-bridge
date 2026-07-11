@@ -42,6 +42,26 @@ menu "USB-I2C Bridge"
             command — the range here enforces that, and a static assert in
             usb_wcid.c backs it up.
 
+    config BRIDGE_USB_REBOOT_CMD
+        bool "Vendor command: reboot into ROM download mode"
+        default y
+        help
+            Once TinyUSB owns the USB PHY there is no COM port, so reflashing
+            normally needs the BOOT+RESET buttons. With this on, the host can
+            ask the chip to reboot itself into serial download mode
+            (tools/bridge_reboot.py) — no buttons, no jumper. Turn it off if an
+            untrusted host must never be able to knock the bridge offline.
+
+    config BRIDGE_USB_REBOOT_CMD_CODE
+        int "Reboot vendor request code"
+        depends on BRIDGE_USB_REBOOT_CMD
+        range 8 255
+        default 64
+        help
+            bRequest for the reboot command. Must stay outside the protocol's
+            CMD_* range (0..7) and differ from BRIDGE_USB_WCID_VENDOR_CODE;
+            static asserts in usb_reboot.c enforce both.
+
     comment "I2C bus"
 
     config BRIDGE_I2C_SDA_GPIO

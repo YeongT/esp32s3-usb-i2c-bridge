@@ -178,6 +178,23 @@ ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 w
 명령을 가려버린다. Kconfig가 `range 8 255`로 강제하고, `usb_wcid.c`의
 `_Static_assert`가 빌드 타임에 한 번 더 막는다.
 
+## 확장 명령: 다운로드 모드 재부팅 (우리 전용)
+
+`CONFIG_BRIDGE_USB_REBOOT_CMD`(기본 on). 브리지가 USB PHY를 점유하면 COM 포트가
+사라지므로 재플래시에 BOOT+RESET 버튼이 필요한데, 버튼에 손이 안 닿는 보드에서는
+그것조차 불가능하다. 이 명령은 칩이 **스스로 ROM 시리얼 다운로드 모드로 재부팅**하게
+한다 (`RTC_CNTL_OPTION1_REG`의 `FORCE_DOWNLOAD_BOOT` 비트 세팅 후 리셋 — RTC 도메인
+이라 리셋을 넘어 살아남는다).
+
+- `bRequest` = `CONFIG_BRIDGE_USB_REBOOT_CMD_CODE` (기본 64), 데이터 스테이지 없음.
+- EP0 status 스테이지를 ACK한 뒤 **50ms 후** 리셋한다 (호스트가 성공을 보고 끊기도록).
+- 호스트 도구: `tools/bridge_reboot.py` → 이후 `idf.py -p COMx flash`.
+
+**i2c-tiny-usb 프로토콜의 일부가 아니다.** 커널 드라이버는 이 명령을 보내지 않는다.
+WCID vendor code와도, `CMD_*`(0..7)와도 겹치면 안 된다 — `usb_reboot.c`의
+`_Static_assert` 두 개가 빌드 타임에 막는다. 신뢰할 수 없는 호스트가 장치를 임의로
+내릴 수 있게 하고 싶지 않으면 Kconfig에서 끄면 된다.
+
 ## 검증 기준 (프로토콜 상수 출처)
 
 두 곳이 상수·동작의 authority다. 코드와 이 문서를 여기에 동기화한다.

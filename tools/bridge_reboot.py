@@ -14,22 +14,12 @@ import time
 
 import usb.core
 
-try:
-    import libusb_package
-    BACKEND = libusb_package.get_libusb1_backend()
-except ImportError:
-    BACKEND = None
+from bridge_proto import REBOOT_CMD, ctrl_out, device_present, find_bridge
 
-VID, PID = 0x0403, 0xC631
-REBOOT_CODE = 64  # CONFIG_BRIDGE_USB_REBOOT_CMD_CODE
-REQ_OUT = 0x41    # vendor request, recipient=interface
-
-dev = usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND)
-if dev is None:
-    sys.exit(f"{VID:04x}:{PID:04x} not found — already in download mode?")
+dev = find_bridge(" — already in download mode?")
 
 try:
-    dev.ctrl_transfer(REQ_OUT, REBOOT_CODE, 0, 0, b"", timeout=2000)
+    ctrl_out(dev, REBOOT_CMD)
 except usb.core.USBError:
     # The device may reset before the status stage lands; that is a success.
     pass
@@ -37,7 +27,7 @@ except usb.core.USBError:
 print("reboot requested — waiting for the device to drop off the bus")
 for _ in range(50):
     time.sleep(0.1)
-    if usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND) is None:
+    if not device_present():
         print("gone. it is in download mode now: idf.py -p COMx flash")
         sys.exit(0)
 

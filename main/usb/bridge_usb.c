@@ -15,8 +15,6 @@
 
 #include "bridge_usb.h"
 
-#include <string.h>
-
 #include "esp_log.h"
 #include "sdkconfig.h"
 #include "tinyusb.h"
@@ -24,6 +22,7 @@
 
 #include "i2c/bridge_i2c.h"
 #include "proto/i2c_tiny_usb_proto.h"
+#include "usb/usb_debug.h"
 #include "usb/usb_descriptors.h"
 #include "usb/usb_reboot.h"
 #include "usb/usb_wcid.h"
@@ -191,9 +190,12 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
         if (usb_wcid_claims(request)) {
             return usb_wcid_reply(rhport, request);
         }
-        // Our own extension, likewise coded outside the CMD_* range.
+        // Our own extensions, likewise coded outside the CMD_* range.
         if (usb_reboot_claims(request)) {
             return usb_reboot_reply(rhport, request);
+        }
+        if (usb_debug_claims(request)) {
+            return usb_debug_reply(rhport, request);
         }
         if (is_i2c_io) {
             return handle_i2c_io_setup(rhport, request);

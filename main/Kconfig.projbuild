@@ -62,6 +62,27 @@ menu "USB-I2C Bridge"
             CMD_* range (0..7) and differ from BRIDGE_USB_WCID_VENDOR_CODE;
             static asserts in usb_reboot.c enforce both.
 
+    config BRIDGE_USB_DEBUG_CMD
+        bool "Vendor command: read back raw I2C error and line levels"
+        default y
+        help
+            CMD_GET_STATUS can only say IDLE/ACK/NAK, so a real wire NAK, a
+            driver-level error and a timeout all look the same to the host.
+            This command exposes the raw esp_err_t of the last i2c_master_*
+            call plus the SDA/SCL pad levels (tools/bridge_debug.py), which is
+            what makes a dead bus distinguishable from a NAKing one during
+            bring-up. Costs a few hundred bytes; safe to leave on.
+
+    config BRIDGE_USB_DEBUG_CMD_CODE
+        int "Debug readback vendor request code"
+        depends on BRIDGE_USB_DEBUG_CMD
+        range 8 255
+        default 65
+        help
+            bRequest for the debug command. Must stay outside the protocol's
+            CMD_* range (0..7) and differ from the WCID and reboot codes;
+            static asserts in usb_debug.c enforce all three.
+
     comment "I2C bus"
 
     config BRIDGE_I2C_SDA_GPIO

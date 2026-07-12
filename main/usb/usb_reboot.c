@@ -36,7 +36,12 @@ static void reboot_to_download(void *arg)
     // Latched in the RTC domain, so it survives the CPU reset below: the ROM
     // bootloader reads it and enters serial download instead of booting the
     // app — exactly what holding BOOT across a reset does, minus the button.
-    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    //
+    // Set the bit, do not REG_WRITE the register: the rest of OPTION1 is not
+    // ours to clobber. app_main clears this latch on the next successful boot,
+    // otherwise the board would re-enter download mode forever (it outlives a
+    // CPU reset — only removing power clears the RTC domain).
+    REG_SET_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     esp_restart();
 }
 

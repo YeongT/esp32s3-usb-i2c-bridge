@@ -6,14 +6,28 @@
 
 #include "esp_log.h"
 #include "sdkconfig.h"
+#include "soc/rtc_cntl_reg.h"
 
 #include "i2c/bridge_i2c.h"
 #include "usb/bridge_usb.h"
 
 static const char *TAG = "bridge";
 
+// FORCE_DOWNLOAD_BOOT is a latch in the RTC domain: it survives a CPU reset, so
+// whoever sets it (usb_reboot.c, or esptool when it drives the chip into the
+// bootloader over USB-Serial-JTAG) leaves the board booting into ROM download
+// mode *every* time until power is physically removed. Reaching app_main proves
+// the download boot already happened and is done with, so clear the latch here —
+// one successful boot now heals the board instead of wedging it.
+static void clear_download_boot_latch(void)
+{
+    REG_CLR_BIT(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+}
+
 void app_main(void)
 {
+    clear_download_boot_latch();
+
     esp_err_t err = bridge_i2c_init();
     if (err != ESP_OK) {
         // No bus, no bridge. Halt loudly instead of enumerating a device

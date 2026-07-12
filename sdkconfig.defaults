@@ -14,6 +14,18 @@ CONFIG_TINYUSB_VENDOR_TX_BUFSIZE=0
 # 255-byte protocol messages ride EP0 in 64B chunks (usbd_control); no
 # endpoint-size tuning needed (CFG_TUD_ENDPOINT0_SIZE fixed at 64).
 
+# USB identity. Only VID/PID decide which driver binds (the Linux kernel claims
+# this as i2c-tiny-usb either way), so these three strings are cosmetic — they
+# are what `lsusb` and Windows Device Manager show. Downstream users are expected
+# to override the product name for their own board.
+CONFIG_BRIDGE_USB_PRODUCT="esp32s3-usb-i2c-bridge"
+# Empty = derive the serial from the chip's eFuse MAC (see usb_descriptors.c).
+# Do not pin a constant here: Windows keys its device node — and the driver
+# verdict and displayed name cached on it — on VID/PID/iSerialNumber, so every
+# board sharing one string collides on the same host, and udev cannot give them
+# stable /dev/i2c-* symlinks.
+CONFIG_BRIDGE_USB_SERIAL=""
+
 # FreeRTOS tick at 1kHz keeps I2C transaction timing responsive.
 CONFIG_FREERTOS_HZ=1000
 

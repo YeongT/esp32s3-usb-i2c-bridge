@@ -15,11 +15,20 @@ menu "USB-I2C Bridge"
             claims this as an i2c-tiny-usb adapter whatever you call it.
 
     config BRIDGE_USB_SERIAL
-        string "USB serial number string"
-        default "000001"
+        string "USB serial number string (empty = derive from the eFuse MAC)"
+        default ""
         help
-            Give boards distinct serials if you plug several in at once —
-            udev can then pin each to a stable /dev/i2c-* symlink.
+            Leave this EMPTY unless you have a reason not to. Empty means the
+            serial is built from the chip's eFuse MAC (12 hex digits), which is
+            unique per chip and survives a reflash.
+
+            A USB serial must be unique per unit. A hardcoded string is the same
+            on every board carrying this firmware, and Windows keys its device
+            node — plus the driver verdict and displayed name cached on it — on
+            VID/PID/serial, so two such boards collide on one host. udev pins
+            each adapter to a stable /dev/i2c-* symlink by this string too.
+
+            Set a fixed string only to pin one specific board to a known serial.
 
     config BRIDGE_USB_WCID
         bool "Advertise WinUSB via MS OS 2.0 descriptors (WCID)"

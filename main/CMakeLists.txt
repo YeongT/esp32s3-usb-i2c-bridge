@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "i2c/bridge_i2c.c"
+        "i2c/i2c_bus.c"
         "usb/bridge_usb.c"
         "usb/usb_descriptors.c"
         "usb/usb_reboot.c"

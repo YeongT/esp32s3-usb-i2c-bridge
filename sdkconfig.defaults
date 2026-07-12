@@ -31,6 +31,14 @@ CONFIG_FATFS_LFN_HEAP=y
 CONFIG_BRIDGE_I2C_SDA_GPIO=1
 CONFIG_BRIDGE_I2C_SCL_GPIO=2
 
+# Internal pull-ups are LOAD-BEARING on the bring-up board: GPIO 1/2 carry no
+# external pull-up there, so with this off both lines float and every transfer
+# fails while the debug readback still reports them HIGH (a floating S3 pad reads
+# 1). Pinned here — a stale generated sdkconfig with this cleared is exactly the
+# bug that cost a bring-up session. The reference firmware that drives the same
+# MPU6050 on the same pins also runs on the internal pull-ups.
+CONFIG_BRIDGE_I2C_INTERNAL_PULLUP=y
+
 # Console/log MUST stay on UART0 (the IDF default). S3 has two USB peripherals,
 # but only ONE internal USB PHY (the GPIO19/20 pads) — TinyUSB takes it for
 # USB-OTG, which disconnects USB-Serial-JTAG. A USB-Serial-JTAG console would go

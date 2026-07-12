@@ -6,7 +6,7 @@
 | Audience | engineering |
 | Status | draft |
 | Source of truth | this document |
-| Last reviewed | 2026-07-11 |
+| Last reviewed | 2026-07-12 |
 
 호스트가 **별도 드라이버 설치 없이** 인식하도록, 커널 인트리 `i2c-tiny-usb`
 드라이버가 바인딩하는 장치를 그대로 흉내낸다. 모든 I2C 동작은 **EP0 제어전송**으로
@@ -138,6 +138,30 @@ ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 w
   해당 — 미지원 시퀀스는 raw `I2C_RDWR` ioctl로만 만들 수 있는 형태다. 필요해지면
   IDF v5.4+ `i2c_master_execute_defined_operations`로 임의 시퀀스 지원 가능(향후).
 
+### 실패 후 버스 리셋 — **필수 불변식**
+
+**모든** 실패한 전송 뒤에 `i2c_master_bus_reset()`을 호출한다. 타임아웃만이 아니라
+**NAK 포함 전부**다. 구현: `main/i2c/i2c_bus.c`의 `finish()`.
+
+이건 취향이 아니라 `esp_driver_i2c`의 결함을 우회하는 필수 조치다. NAK가 나면
+드라이버의 하드웨어 FSM이 오염된 채 남고, 그 다음 전송은 둘 중 하나로 깨진다:
+
+- 버스를 건드리지도 않고 즉시 `ESP_ERR_INVALID_STATE` 반환
+  ([esp-idf#14030](https://github.com/espressif/esp-idf/issues/14030))
+- 요청한 주소 대신 **직전 트랜잭션의 잔여 바이트**를 클럭 아웃 → 응답한 적 없는
+  주소에서 장치를 "발견"함
+  ([#14343](https://github.com/espressif/esp-idf/issues/14343),
+  [#13547](https://github.com/espressif/esp-idf/issues/13547))
+
+`i2c_master_probe()`는 더 나쁘다. 디바이스 경로가 적용하는 FSM-busy 가드를
+건너뛰고, 상태가 `ACK_ERROR`/`TIMEOUT`이 **아니면 무조건 `ESP_OK`** 를 반환한다 —
+즉 멈춘 FSM이 뱉는 가짜 `MST_COMPLETE`가 "장치 있음"으로 보고된다.
+
+브리지는 본질적으로 NAK를 쏟아내는 물건이다(**`i2cdetect` 한 번 = NAK 약 110회**).
+타임아웃에만 복구를 걸면 **첫 빈 주소 하나가 이후 모든 전송을 망가뜨린다.** 실패
+경로에서 수백 마이크로초를 쓰는 대가로, 다음 트랜잭션이 정의된 상태에서 시작함을
+보장한다.
+
 ## 구현 참고 (ESP32-S3)
 
 - **드롭인 ESP32-S3 i2c-tiny-usb 포트는 없음**(조사 시점 — 본 펌웨어가 최초).
@@ -157,6 +181,11 @@ ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 w
 - ESP-IDF I2C 마스터(`driver/i2c_master.h`, **v5.2 이상**)로 버스 구동.
   NAK 에러코드: v5.x `ESP_ERR_INVALID_STATE`, v6+ `ESP_ERR_INVALID_RESPONSE` —
   둘 다 처리. zero-length 전송은 `i2c_master_probe`만 가능.
+- **드라이버는 NAK를 넘기지 못한다** → 실패 시 반드시 버스 리셋(§실패 후 버스 리셋).
+  이 프로토콜은 NAK가 정상 동작인 워크로드라 이 규칙이 곧 정확성이다.
+- 드라이버 접촉면은 `main/i2c/i2c_bus.c` **한 곳으로 격리**한다. 핸들 캐시·클럭
+  변경·FSM 복구·원시 `esp_err_t` 기록이 전부 여기 있고, 그 위의 `bridge_i2c.c`는
+  프로토콜 세그먼트 의미만 다룬다.
 
 ## WCID (MS OS 2.0) — Windows 전용 편의 기능
 
@@ -183,17 +212,77 @@ ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 w
 `CONFIG_BRIDGE_USB_REBOOT_CMD`(기본 on). 브리지가 USB PHY를 점유하면 COM 포트가
 사라지므로 재플래시에 BOOT+RESET 버튼이 필요한데, 버튼에 손이 안 닿는 보드에서는
 그것조차 불가능하다. 이 명령은 칩이 **스스로 ROM 시리얼 다운로드 모드로 재부팅**하게
-한다 (`RTC_CNTL_OPTION1_REG`의 `FORCE_DOWNLOAD_BOOT` 비트 세팅 후 리셋 — RTC 도메인
-이라 리셋을 넘어 살아남는다).
+한다 (`RTC_CNTL_OPTION1_REG`의 `FORCE_DOWNLOAD_BOOT` 비트 세팅 후 리셋).
 
 - `bRequest` = `CONFIG_BRIDGE_USB_REBOOT_CMD_CODE` (기본 64), 데이터 스테이지 없음.
 - EP0 status 스테이지를 ACK한 뒤 **50ms 후** 리셋한다 (호스트가 성공을 보고 끊기도록).
 - 호스트 도구: `tools/bridge_reboot.py` → 이후 `idf.py -p COMx flash`.
 
+### 래치 수명 — 세우는 건 조건부, 지우는 건 자동
+
+`FORCE_DOWNLOAD_BOOT`는 **RTC 도메인 래치**라 CPU 리셋을 넘어 살아남는다. 전원을
+뽑기 전까지 **매 부팅마다** ROM 다운로드 모드로 들어간다는 뜻이다. 세우고 안 지우면
+보드가 영구히 물린다(esptool이 USB-Serial-JTAG로 플래시할 때도 이 비트를 쓴다).
+
+- **세움**: 호스트가 이 명령을 보낼 때만. 펌웨어가 스스로 세우지 않는다.
+  비트만 세운다(`REG_SET_BIT`) — `OPTION1`의 나머지 비트는 우리 것이 아니다.
+- **지움**: `app_main` 진입 즉시 **무조건**(`main.c`). **`app_main`에 도달했다는 것
+  자체가 "이번 부팅은 다운로드 모드가 아니었다 = 래치는 역할을 다한 찌꺼기다"의
+  증명**이다. ROM 부트로더는 `app_main`보다 먼저 이 비트를 읽으므로, 래치가 살아
+  있으면 앱은 애초에 실행되지 않는다.
+- 둘은 충돌하지 않는다: 리부트 명령은 비트를 세운 **직후 바로** `esp_restart()` 하므로
+  그 사이에 `app_main`이 끼어들 틈이 없다.
+
 **i2c-tiny-usb 프로토콜의 일부가 아니다.** 커널 드라이버는 이 명령을 보내지 않는다.
 WCID vendor code와도, `CMD_*`(0..7)와도 겹치면 안 된다 — `usb_reboot.c`의
 `_Static_assert` 두 개가 빌드 타임에 막는다. 신뢰할 수 없는 호스트가 장치를 임의로
 내릴 수 있게 하고 싶지 않으면 Kconfig에서 끄면 된다.
+
+## 확장 명령: I2C 디버그 판독 (우리 전용)
+
+`CONFIG_BRIDGE_USB_DEBUG_CMD`(기본 on). `CMD_GET_STATUS`는 1바이트라
+`IDLE`/`ACK`/`NAK` 셋밖에 말하지 못한다. 실제 wire NAK든, 드라이버가 뱉은
+`ESP_ERR_INVALID_STATE`든, 타임아웃이든 **전부 `ADDRESS_NAK` 하나로 뭉개진다** —
+호스트에서 죽은 버스와 거부된 인자가 구별되지 않는다. TinyUSB가 USB PHY를 가져간
+뒤엔 시리얼 콘솔도 없으므로(§확장 명령: 다운로드 모드), 이 명령이 **장치의 유일한
+관측 수단**이다.
+
+- `bRequest` = `CONFIG_BRIDGE_USB_DEBUG_CMD_CODE` (기본 65), IN 데이터 11바이트.
+- 호스트 도구: `tools/bridge_debug.py [addr]`.
+
+| 오프셋 | 크기 | 내용 |
+| ------ | ------ | ------ |
+| 0..3 | `int32` LE | 마지막 `i2c_master_*` 호출의 **원시 `esp_err_t`** |
+| 4 | `uint8` | 어떤 호출이었는지 (`i2c_bus_op_t`: 0=none, 1=probe, 2=write, 3=read, 4=write_read) |
+| 5 | `uint8` | **SDA 패드 레벨** (0/1) |
+| 6 | `uint8` | **SCL 패드 레벨** (0/1) |
+| 7 | `uint8` | 현재 `STATUS_*` 바이트 |
+| 8 | `uint8` | SDA 부팅 셀프테스트 비트 (아래) |
+| 9 | `uint8` | SCL 부팅 셀프테스트 비트 |
+| 10 | `uint8` | 빌드 플래그: bit0 = 내부 풀업 ON (`CONFIG_BRIDGE_I2C_INTERNAL_PULLUP`) |
+
+라인 레벨은 GPIO 입력 레지스터 직독이다(I2C 페리페럴이 핀을 가져가도 입력 경로는
+살아 있다). LOW는 누군가 버스를 잡고 있다는 확실한 증거다. 그러나 **HIGH는 풀업의
+증거가 아니다** — 풀업이 하나도 없는 패드는 플로팅이고, 플로팅 ESP32-S3 입력은 누설
+전하만으로 `1`을 읽는다. 실제로 이 오독 하나가 브링업 한 세션을 통째로 태웠다(내부
+풀업이 꺼진 stale `sdkconfig`로 빌드 → 모든 전송 실패 → 그런데 SDA/SCL은 HIGH).
+
+풀업 유무를 **증명**하는 것은 셀프테스트의 bit3뿐이다. 부팅 시 I2C 드라이버가 패드를
+가져가기 전에 핀마다 4비트를 기록한다:
+
+| 비트 | 의미 |
+| ------ | ------ |
+| bit0 | 내부 풀 없는 idle 레벨 (1이어도 아무 의미 없음 — bit3을 보라) |
+| bit1 | LOW로 구동했을 때의 레벨 (0 = 이 핀이 진짜 그 배선 위에 있다) |
+| bit2 | 릴리스 후 레벨 (1 = 뭔가가 되돌렸다) |
+| bit3 | **내부 풀다운(~45k)을 걸었을 때의 레벨 (1 = 진짜 외부 풀업 존재)** |
+
+I2C 규격 외부 풀업(2.2k~10k)은 내부 풀다운과의 분압에서 이기므로 1을 유지하고,
+플로팅 패드는 0으로 끌려 내려온다. bit3=0인데 바이트 10의 내부 풀업 플래그도 0이면
+**버스에 풀업이 전혀 없는 것**이며, 그 상태의 NAK는 슬레이브의 대답이 아니라 노이즈를
+샘플링한 결과다. bit3=0 + 내부 풀업 ON은 짧은 배선에서 정상 동작한다(§SPEC 3.2).
+
+WCID·reboot 코드와 겹치면 안 된다 — `usb_debug.c`의 `_Static_assert` 세 개가 막는다.
 
 ## 검증 기준 (프로토콜 상수 출처)
 

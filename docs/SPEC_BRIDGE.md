@@ -6,7 +6,7 @@
 | Audience | engineering / QA |
 | Status | draft |
 | Source of truth | this document |
-| Last reviewed | 2026-07-11 |
+| Last reviewed | 2026-07-12 |
 
 ## 1. 문제 & 목적
 
@@ -37,41 +37,73 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 ## 3. 하드웨어 인터페이스
 
 ### 3.1 USB 측
+
 - ESP32-**S3** 네이티브 USB-OTG, **full-speed**. 외부 USB-시리얼 칩 불필요.
 - TinyUSB **vendor-specific 클래스**로 열거 ([`USB_PROTOCOL.md`](USB_PROTOCOL.md)).
 - S3는 **USB-OTG**와 **USB-Serial-JTAG** 페리페럴이 별개지만, **내부 USB PHY는
   하나뿐**이고 둘이 같은 패드(GPIO19/20)를 공유한다. TinyUSB가 USB-OTG로 PHY를
   가져가는 순간 USB-Serial-JTAG는 끊긴다 → **콘솔은 UART0로 유지해야 한다**
   (USB-Serial-JTAG 콘솔은 열거되는 즉시 벙어리가 됨).
-- 따라서 브리지 동작 중에는 그 USB 포트로 재플래시가 불가능하다. **BOOT 누른 채
-  RESET**으로 ROM 다운로드 모드에 들어가면 USB-Serial-JTAG가 되살아나 정상 플래시된다.
+- 따라서 브리지 동작 중에는 그 USB 포트로 재플래시가 불가능하다. 세 가지 길이 있다:
+  **BOOT 누른 채 RESET**(수동), **리부트 벤더 명령**(`tools/bridge_reboot.py`,
+  버튼에 손이 안 닿는 보드용), 그리고 그 어느 쪽도 보드를 물리게 두지 않는
+  **부팅 시 래치 자동 해제**([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §래치 수명).
+- 콘솔이 없으므로 장치 내부 상태는 **디버그 벤더 명령**으로만 관측 가능하다
+  (R8, [`USB_PROTOCOL.md`](USB_PROTOCOL.md) §확장 명령: I2C 디버그 판독).
 
 ### 3.2 I2C 측 (마스터)
-- ESP32 하드웨어 I2C 마스터. GPIO는 보드에 맞게 파라미터화(`Kconfig.projbuild` →
-  `sdkconfig.defaults`). 포트 번호는 지정하지 않는다(`.i2c_port = -1`, auto-select):
-  GPIO 매트릭스가 임의 핀으로 라우팅하므로 I2C0/I2C1 선택은 슬레이브와 무관하다.
-- 기본 핀은 **SDA=GPIO1, SCL=GPIO2** — 브링업 보드(ESP32-S3-N16R8, MPU6050 @ 0x68이
-  GPIO1/2에 상주)에 맞춘 값이며 `sdkconfig.defaults`에 명시 고정돼 있다. 다른 보드를
-  쓰면 이 두 값만 바꾸면 된다.
+
+- ESP32 하드웨어 I2C 마스터(`driver/i2c_master.h`). GPIO는 보드에 맞게
+  파라미터화(`Kconfig.projbuild` → `sdkconfig.defaults`). 포트는 **0번으로 명시
+  고정**한다(`.i2c_port = 0`, `i2c_bus.c`) — 이 보드에서 검증된 구성이다.
+  `-1`(auto-select)도 문서상 동작하고 GPIO 매트릭스가 임의 핀으로 라우팅하므로
+  포트 선택 자체는 슬레이브와 무관하지만, 여기서 검증된 적이 없어 변수로 끌고 가지
+  않는다.
+- 기본 핀은 **SDA=GPIO1, SCL=GPIO2** — 브링업 보드(ESP32-S3-N16R8) 기준값이며
+  `sdkconfig.defaults`에 명시 고정돼 있다. 다른 보드를 쓰면 이 두 값만 바꾸면 된다.
 - 클럭: 시작 **100kHz**, 최대 400kHz(설정 가능).
-- 7비트 주소. 외부 풀업은 슬레이브 보드 또는 배선에서 제공(펌웨어 무관).
+- 7비트 주소.
+- **풀업은 외부(슬레이브 보드 또는 배선)에서 제공하는 것이 원칙이다.** 내부 풀업
+  (`CONFIG_BRIDGE_I2C_INTERNAL_PULLUP`)은 ~45kΩ으로 I2C 규격 풀업이 아니다 — 짧은
+  배선의 보조 수단이다.
+- **그러나 브링업 보드에서는 그 내부 풀업이 유일한 풀업이다.** GPIO 1/2에 외부 풀업이
+  없어서, 이 옵션이 꺼지면 두 라인이 플로팅이 되고 모든 전송이 실패한다. 같은 보드의
+  같은 MPU6050을 구동하는 레퍼런스 펌웨어도 `enable_internal_pullup = true`로 돈다.
+  그래서 이 값은 핀과 마찬가지로 `sdkconfig.defaults`에 **명시 고정**돼 있다 — 생성된
+  `sdkconfig`(gitignore 대상)에 이 항목이 꺼진 채 남아 있으면 조용히 죽은 버스가 된다.
+- 풀업이 실재하는지는 **부팅 셀프테스트의 bit3**(내부 풀다운을 걸어보는 항목)으로만
+  증명된다. 라인 레벨이 HIGH인 것은 증거가 아니다 — 플로팅 패드도 HIGH로 읽힌다
+  ([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §확장 명령: I2C 디버그 판독, R8).
 
 ### 3.3 전원
+
 - 슬레이브 급전이 필요하고 소비전류가 작다면 ESP32-S3 3.3V 핀으로 겸용 가능.
   로직 레벨이 다르면 레벨 시프터는 배선단 책임(펌웨어 무관).
 
 ## 4. 펌웨어 동작 흐름
 
 ```text
-부팅 → USB(TinyUSB) 초기화 → I2C 마스터 초기화(clk, GPIO)
-     → 제어전송 서비스 루프:
+부팅 → 다운로드-부트 래치 해제 → I2C 마스터 초기화(GPIO, clk, 풀업)
+     → USB(TinyUSB) 초기화 → EP0 서비스는 TinyUSB 태스크가 수행
+     → 제어전송 디스패치:
          ECHO / GET_FUNC / GET_STATUS → 즉응
          I2C_IO → 플래그대로 START/주소/RW/데이터/STOP 수행, 상태 래치
-     → I2C 에러(NAK/timeout/arb-lost) → 상태에 기록, 버스 복구(clock pulse/재init)
+     → I2C 실패(NAK/timeout/드라이버 거부) → 상태 래치 + **버스 리셋(모든 실패)**
 ```
 
-- **재진입 안전**: 한 트랜잭션 처리 중 다음 요청이 겹치지 않도록 직렬화.
-- **핫플러그**: USB 재연결 시 상태 머신 초기 복귀. 버스 락업 감지 시 자동 복구.
+**순서가 계약이다.** I2C가 먼저다 — 버스 초기화에 실패하면 USB를 아예 열거하지
+않고 멈춘다(`main.c`). 모든 트랜잭션이 조용히 실패하는 장치를 호스트에 물리느니
+안 뜨는 게 낫다(R4).
+
+- **다운로드-부트 래치 해제**: `app_main` 진입 즉시 `FORCE_DOWNLOAD_BOOT`를 지운다.
+  RTC 도메인 래치라 리셋을 넘어 살아남으므로, 안 지우면 보드가 매 부팅 ROM
+  다운로드 모드로 물린다. 상세: [`USB_PROTOCOL.md`](USB_PROTOCOL.md) §래치 수명.
+- **재진입 안전**: 모든 처리가 TinyUSB 태스크 단일 컨텍스트에서 직렬 실행된다.
+  I2C 계층에 락이 없는 근거가 이것이다.
+- **핫플러그**: USB attach/detach 시 지연 세그먼트를 폐기하고 상태를 IDLE로 되돌린다.
+- **버스 복구**: 실패한 전송 뒤에는 **예외 없이** 버스를 리셋한다. IDF 드라이버의
+  FSM이 NAK를 넘기지 못하기 때문이며, NAK가 정상 워크로드인 이 장치에선 이게 곧
+  정확성이다. 상세: [`USB_PROTOCOL.md`](USB_PROTOCOL.md) §실패 후 버스 리셋.
 - **write-then-read**: 레지스터 읽기(주소 쓰기 → repeated START → N바이트 읽기)를
   한 조합 트랜잭션으로 지원. 상세는 [`USB_PROTOCOL.md`](USB_PROTOCOL.md) §I2C_IO.
 
@@ -84,11 +116,23 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 - R2. 단일 바이트/버스트 읽기·쓰기, write-then-read 조합 트랜잭션을 지원한다.
 - R3. 버스트 읽기(N>1)를 한 트랜잭션으로 처리(슬레이브 레지스터 자동 증가 활용).
   **메시지당 최대 255바이트**(레퍼런스 펌웨어 상한, [`USB_PROTOCOL.md`](USB_PROTOCOL.md)
-  §메시지 길이 제약). zero-length read는 오지 않음(커널 쿼크) — 방어적 거부.
+  §메시지 길이 제약). zero-length read는 커널에서 오지 않지만(`I2C_AQ_NO_ZERO_LEN_READ`
+  쿼크) raw 호스트는 보낼 수 있어, 가장 가까운 버스 의미인 **probe로 처리**한다
+  (`bridge_i2c.c`, [`USB_PROTOCOL.md`](USB_PROTOCOL.md) §메시지 길이 제약).
 - R4. 슬레이브 NAK·버스 타임아웃·arbitration-lost를 에러로 보고해 커널이
   `-ENXIO`/`-EIO`를 올리게 한다. **조용히 성공으로 위장 금지.**
 - R5. I2C 클럭은 설정 가능(기본 100kHz, 최대 400kHz).
 - R6. USB 핫언플러그→재연결 후 자동 복구, 재검출.
+- R7. **NAK 이후에도 버스가 정상 동작한다.** 실패한 전송은 다음 전송을 오염시키지
+  않는다 — `i2cdetect` 전체 스캔(빈 주소 약 110개 = NAK 110회) 직후에도 실재하는
+  슬레이브가 정상 검출되고 읽힌다. 응답한 적 없는 주소가 검출되는 일도 없다.
+  IDF 드라이버가 NAK 후 FSM을 오염시키므로 **모든 실패 뒤 버스 리셋**이 구현
+  조건이다([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §실패 후 버스 리셋).
+- R8. **장치 내부 상태가 호스트에서 관측 가능하다.** 콘솔이 없는 구조(§3.1)이므로,
+  마지막 전송의 원시 `esp_err_t`와 SDA/SCL 라인 레벨을 USB로 읽을 수 있어야 한다
+  ([`USB_PROTOCOL.md`](USB_PROTOCOL.md) §확장 명령: I2C 디버그 판독). 1바이트
+  `STATUS`가 모든 실패를 `NAK` 하나로 뭉개므로, 이것 없이는 배선 문제와 펌웨어
+  문제를 호스트에서 구별할 수 없다.
 
 ## 6. 성능 요구
 
@@ -117,12 +161,20 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 리눅스 호스트 + `i2c-tools`로 검증한다. `<N>`=어댑터 번호, `0xNN`=슬레이브 주소.
 
 1. `i2cdetect -l` — 브리지가 I2C 어댑터로 나열됨.
-2. `i2cdetect -y <N>` — 연결된 슬레이브 주소가 검출됨.
+2. `i2cdetect -y <N>` — 연결된 슬레이브 주소가 검출됨. **결과가 재현 가능해야 한다**
+   — 스캔을 반복해도 같은 주소 집합이 나오고, 아무것도 없는 주소가 뜨지 않는다
+   (R7: 매 패스마다 검출 주소가 달라지면 FSM 오염을 의심).
 3. `i2cget -y <N> 0xNN <reg>` — 알려진 레지스터에서 기대값 반환(예: 칩 ID).
+   **전체 스캔 직후에도 성공해야 한다**(R7).
 4. 호스트 코드가 `/dev/i2c-N`으로 주기 읽기 수행, 유효 데이터 확인.
 5. ≥30분 연속 구동에서 I2C 버스 에러/샘플 누락 0.
 6. USB 핫언플러그→재연결 후 자동 복구, 재검출.
 7. 슬레이브 미응답(장치 분리) 시 커널이 I/O 에러를 올림(조용한 위장 없음).
+8. 드라이버 없는 호스트(Windows/pyusb)에서 `tools/bridge_smoketest.py`가 ECHO →
+   GET_FUNC → 스캔 → write-then-read → 버스트 읽기 → NAK 판정까지 완주.
+9. `tools/bridge_debug.py`의 셀프테스트가 두 핀 모두 `driven_low=0`(핀이 배선 위에
+   있다)이고, `ext_pullup=1` **또는** 펌웨어 내부 풀업 ON이라고 보고(R8). 라인 레벨이
+   둘 다 1인 것만으로는 통과가 아니다 — 풀업 없는 플로팅 패드도 1로 읽힌다.
 
 ## 9. 의존 (Dependencies)
 
@@ -133,6 +185,11 @@ USB는 full-speed(12Mbps). 일반적인 소량·주기 폴링에는 대역폭 �
 
 ## 10. 미해결 질문 (Open Questions)
 
+- **R7(NAK 후 버스 리셋) 실기 미검증.** 근거는 IDF 이슈 트래커와 v5.5
+  `esp_driver_i2c` 소스 분석이며, 실제 보드에서 슬레이브가 스캔·검출되는 것까지는
+  아직 확인되지 않았다. §8-2/8-3이 그 검증 항목이다.
 - 대상 배포 커널의 `i2c-tiny-usb` VID/PID 확정 — `id_table`에 `0x0403:0xc631`,
   `0x1c40:0x0534` 등록 확인됨. 그중 채택할 쌍을 대상 커널에서 최종 검증.
 - 400kHz·대량 버스트에서 제어전송 왕복 지연 실측(§6) 및 장시간 안정성.
+- 실패마다 버스를 리셋하는 비용이 대량 스캔/고빈도 폴링에서 유의미한지 실측
+  (현재 판단: 실패 경로에서만 발생하므로 무시 가능).

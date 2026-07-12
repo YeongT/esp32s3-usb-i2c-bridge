@@ -16,14 +16,16 @@ protocol.
 ## Source of truth
 
 - Firmware contract & acceptance: [`docs/SPEC_BRIDGE.md`](docs/SPEC_BRIDGE.md)
-- USB protocol detail (control transfers, funcs, status): [`docs/USB_PROTOCOL.md`](docs/USB_PROTOCOL.md)
+- USB protocol detail (control transfers, funcs, status, WCID): [`docs/USB_PROTOCOL.md`](docs/USB_PROTOCOL.md)
+- Host-side bring-up (tools, expected output, failure modes): [`docs/BRINGUP.md`](docs/BRINGUP.md)
 
 Read those before writing driver code. Keep them in sync with the code.
 
 ## Layout
 
 ```text
-CMakeLists.txt              project entry (needs $IDF_PATH)
+CMakeLists.txt              project entry (needs $IDF_PATH); pins COMPONENTS to
+                            main + deps, so the IDF tree is not built wholesale
 sdkconfig.defaults          committed defaults; generated sdkconfig gitignored
 main/
   main.c                    app_main: clear download-boot latch → i2c → usb
@@ -31,7 +33,8 @@ main/
   proto/
     i2c_tiny_usb_proto.h    wire protocol constants only
   usb/
-    usb_descriptors.c/.h    enumeration identity (VID/PID, 0-EP vendor itf)
+    usb_descriptors.c/.h    enumeration identity (VID/PID, 0-EP vendor itf,
+                            serial from the eFuse MAC)
     usb_wcid.c/.h           MS OS 2.0 + BOS: Windows auto-binds WinUSB
     usb_reboot.c/.h         vendor cmd: reboot into ROM download mode
     usb_debug.c/.h          vendor cmd: raw esp_err_t + SDA/SCL line levels
@@ -44,7 +47,7 @@ tools/
   bridge_smoketest.py       host-side EP0 test (pyusb; no kernel driver needed)
   bridge_reboot.py          send the reboot vendor cmd, then `idf.py flash`
   bridge_debug.py           read raw i2c error + line levels off the device
-docs/                       spec (source of truth)
+docs/                       spec + bring-up runbook (source of truth)
 ```
 
 Headers are included path-qualified from the component root (`#include
@@ -71,9 +74,24 @@ its `.c` files added to `main/CMakeLists.txt`.
 - **`FORCE_DOWNLOAD_BOOT` is set only on host request, and cleared unconditionally
   at `app_main`.** It is an RTC-domain latch that outlives a CPU reset — leaving it
   set wedges the board into ROM download mode on every boot until power is pulled.
+- **The WCID compatible ID must stay at DEVICE scope** (`usb_wcid.c`: set header →
+  compatible ID, with no configuration/function subset around it). This device is
+  single-interface with `bDeviceClass 0` and no IAD, so Windows never loads
+  `usbccgp` and no *function* PDO exists — a function-scoped compatible ID lands
+  on nothing, `MS_COMP_WINUSB` never reaches the device node, and Windows parks the
+  device at code 28 with no driver. The descriptors still validate clean, so this
+  is invisible from the device side. Do not "fix" this by copying TinyUSB's
+  `webusb_serial` example: that one is composite, which is why its subsets work.
 - **The 1-byte `STATUS` cannot express why a transfer failed.** Keep the raw
   `esp_err_t` reachable (`usb_debug.c`) — there is no serial console once TinyUSB
   owns the USB PHY, so it is the only observability this device has.
+- **`ESP_ERR_INVALID_STATE` (259) is also what a perfectly ordinary address NAK
+  returns.** `i2c_master_transmit()` collapses *any* non-`DONE` outcome into it
+  (`i2c_master.c`: `if (status != I2C_STATUS_DONE) ret = ESP_ERR_INVALID_STATE`),
+  and a NAK sets `I2C_STATUS_ACK_ERROR`. So seeing it in the debug readback does
+  NOT mean the FSM is wedged — on a bus with nothing attached it is the expected
+  reply, and it is indistinguishable from the wedged-FSM case above by error code
+  alone. Judge by the boot selftest bits and whether a scan returns phantoms.
 - **`CONFIG_BRIDGE_I2C_INTERNAL_PULLUP` is load-bearing, not a nicety.** The
   bring-up board has no external pull-up on GPIO 1/2; the internal ~45k is the
   only one. With it off, both lines float and every transfer fails — and the
@@ -84,10 +102,3 @@ its `.c` files added to `main/CMakeLists.txt`.
   (`i2c_bus.c` → `probe_pin()`, bit3) proves one exists — do not "simplify" that
   probe back to reading idle levels.
 
-## Build
-
-```bash
-. $IDF_PATH/export.sh
-idf.py set-target esp32s3
-idf.py build
-```

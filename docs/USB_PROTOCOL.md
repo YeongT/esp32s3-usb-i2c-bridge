@@ -196,10 +196,32 @@ ESP-IDF `i2c_master`는 트랜잭션 원자적(START..STOP)이라 "STOP 없는 w
 
 구성 요소 (`main/usb/usb_wcid.c`):
 
-- **BOS 디스크립터** — MS OS 2.0 platform capability. 호스트는 `bcdUSB >= 0x0201`
-  일 때만 BOS를 요청하므로, WCID가 켜지면 `bcdUSB`가 `0x0200` → `0x0201`로 올라간다.
-- **MS OS 2.0 디스크립터 세트** — set header → configuration subset → function
-  subset → { compatible ID `WINUSB`, registry property `DeviceInterfaceGUIDs` }.
+- **BOS 디스크립터** — MS OS 2.0 platform capability. 호스트는 장치가 USB 2.1을
+  말할 때만 BOS를 요청하므로, WCID가 켜지면 `bcdUSB`가 `0x0200` → **`0x0210`**으로
+  올라간다. USB 2.1 ECN의 하한은 `0x0201`이고 그 값이 문제였다는 근거는 **없다** —
+  WinUSB 바인딩을 망가뜨린 건 아래 compatible ID 스코프였다. `0x0210`은 현장에서
+  검증된 MS OS 2.0 구현(TinyUSB `webusb_serial` 예제, Zephyr)이 보고하는 값이라
+  거기에 맞춘 것이지, 그 자체가 수정은 아니다.
+- **`bcdDevice`는 `0x0201`** — MS OS 2.0 세트를 고치면서 `0x0200`에서 올렸다.
+  Windows가 일부 캐시(`usbflags`)를 VID/PID/`bcdDevice`로 키잉하므로, WCID가 깨진
+  옛 빌드를 본 호스트가 캐시로 답하는 것을 막는 보조 장치다. 드라이버 판정이 실제로
+  얹히는 **디바이스 노드는 시리얼로 키잉**되고 그 시리얼은 이제 칩마다 다르므로(아래),
+  이건 이중 안전장치일 뿐이다. 커널은 이 값을 로그로만 찍으므로 리눅스엔 무영향.
+- **`iSerialNumber`는 eFuse MAC에서 파생** (`CONFIG_BRIDGE_USB_SERIAL=""` 기본값,
+  `usb_descriptors.c`). Windows 노드 키의 나머지 한 축이 시리얼이다. Kconfig에 상수를
+  박으면 **이 펌웨어를 올린 모든 보드가 같은 시리얼**을 갖게 되어 한 호스트에서
+  노드가 충돌하고, udev도 각 어댑터를 안정적인 `/dev/i2c-*` 심링크에 고정할 수 없다.
+  MAC 기반 시리얼은 칩마다 유일하고 재플래시에도 안 변한다.
+- **MS OS 2.0 디스크립터 세트** — set header → { compatible ID `WINUSB`,
+  registry property `DeviceInterfaceGUIDs` }. ⚠️ feature는 **set header 바로 밑
+  (디바이스 스코프)** 에 놓아야 한다. configuration subset + function subset으로
+  감싸면 안 된다 — function subset은 compatible ID를 **function PDO** 스코프로
+  묶는데, function PDO는 `usbccgp`가 붙는 **복합 장치에만** 존재한다. 이 장치는
+  인터페이스 1개 + `bDeviceClass 0` + IAD 없음이라 비복합이므로 function PDO가
+  아예 없고, compatible ID가 적용될 대상이 없어 `MS_COMP_WINUSB`가 디바이스
+  노드에 도달하지 못한다. 결과는 드라이버 없이 코드 28 — 그런데 디스크립터 자체는
+  구조상 완벽히 유효해서 원인을 찾기가 매우 어렵다. (TinyUSB `webusb_serial`
+  예제가 subset을 쓰는 것은 그것이 복합 장치이기 때문이다.)
 - **vendor 요청** `bRequest = CONFIG_BRIDGE_USB_WCID_VENDOR_CODE`(기본 32),
   `wIndex = 7`로 세트를 반환.
 

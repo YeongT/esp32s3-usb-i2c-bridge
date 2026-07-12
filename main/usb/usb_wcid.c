@@ -1,10 +1,21 @@
 // WCID (MS OS 2.0) descriptor set — see usb_wcid.h for why this exists.
 //
 // Layout of the descriptor set below (Microsoft "MS OS 2.0 Descriptors" spec):
-//   set header  →  configuration subset  →  function subset  →  { compatible ID
-//   "WINUSB", registry property DeviceInterfaceGUIDs }
+//   set header  →  { compatible ID "WINUSB", registry property
+//                    DeviceInterfaceGUIDs }
 // The registry property is what lets WinUSB apps find the device by GUID; the
 // compatible ID is what makes Windows load WinUSB in the first place.
+//
+// The features sit DIRECTLY under the set header — device scope. Do NOT wrap
+// them in a configuration subset + function subset (which is what TinyUSB's
+// webusb_serial example does, and what this file used to do): a function subset
+// scopes its compatible ID to a *function PDO*, and function PDOs only exist on
+// COMPOSITE devices, where usbccgp creates them. This device is single-interface
+// with bDeviceClass 0 and no IAD, so Windows never loads usbccgp, no function
+// PDO is ever created, and a function-scoped compatible ID lands on nothing:
+// MS_COMP_WINUSB never reaches the device node and the device sits at
+// CM_PROB_FAILED_INSTALL (28) with no driver — while the descriptors themselves
+// validate clean, which is what makes this so hard to see.
 
 #include "usb_wcid.h"
 
@@ -43,9 +54,7 @@ _Static_assert(CONFIG_BRIDGE_USB_WCID_VENDOR_CODE > (CMD_I2C_IO | CMD_I2C_IO_MAS
 
 #define WCID_REG_PROPERTY_LEN (10 + WCID_PROP_NAME_LEN + WCID_PROP_DATA_LEN) // 132
 #define WCID_COMPATIBLE_ID_LEN 20
-#define WCID_FUNC_SUBSET_LEN (8 + WCID_COMPATIBLE_ID_LEN + WCID_REG_PROPERTY_LEN)
-#define WCID_CONF_SUBSET_LEN (8 + WCID_FUNC_SUBSET_LEN)
-#define WCID_DESC_SET_LEN (10 + WCID_CONF_SUBSET_LEN)
+#define WCID_DESC_SET_LEN (10 + WCID_COMPATIBLE_ID_LEN + WCID_REG_PROPERTY_LEN) // 162
 
 static const uint8_t s_ms_os_20_desc[] = {
     // Set header
@@ -53,15 +62,7 @@ static const uint8_t s_ms_os_20_desc[] = {
     U32_TO_U8S_LE(0x06030000), // Windows 8.1 and later
     U16_TO_U8S_LE(WCID_DESC_SET_LEN),
 
-    // Configuration subset — index 0 (NOT bConfigurationValue)
-    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_CONFIGURATION),
-    0x00, 0x00, U16_TO_U8S_LE(WCID_CONF_SUBSET_LEN),
-
-    // Function subset — our single vendor interface is interface 0
-    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION),
-    0x00, 0x00, U16_TO_U8S_LE(WCID_FUNC_SUBSET_LEN),
-
-    // Compatible ID: load WinUSB for this function
+    // Compatible ID: load WinUSB. Device scope — see the header comment.
     U16_TO_U8S_LE(WCID_COMPATIBLE_ID_LEN),
     U16_TO_U8S_LE(MS_OS_20_FEATURE_COMPATBLE_ID),
     'W', 'I', 'N', 'U', 'S', 'B', 0x00, 0x00, // CompatibleID
